@@ -74,7 +74,15 @@ const twoIPv6 = getIPRange('::ffff:102:304', '::ffff:102:307');
 **Errors**
 
 * If the supplied IP address(es) are invalid, the request will **throw an [error](https://nodejs.org/api/errors.html#errors_class_error)**. Please handle errors appropriately.
-* If there are more than the default maximum range (10000) or the environment variable (MAX_RANGE) IPs in the range, it will throw an error.
+* If the range contains more IPs than the maximum (10000 by default, or the value of the `MAX_RANGE` environment variable), it will throw an error. The limit applies to IPv4 and IPv6. The size is checked before any addresses are generated.
+
+----
+
+## Security
+
+The range is held in memory as an array of strings, so `MAX_RANGE` sets how much memory one call can use. Keep it as low as your use allows when the input comes from users.
+
+To report a vulnerability, use [GitHub private vulnerability reporting](https://github.com/JoeScho/get-ip-range/security/advisories/new) rather than a public issue.
 
 ----
 
