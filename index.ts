@@ -1,9 +1,8 @@
-import { toLong, fromLong } from 'ip';
-// @ts-ignore
 import { Address4, Address6 } from 'ip-address';
 
-// Set default max range
-let maxRange = 10000;
+const DEFAULT_MAX_RANGE = 10000;
+
+type Address = Address4 | Address6;
 
 const getIPv4 = (ip: string): Address4 | null => {
   try {
@@ -21,47 +20,63 @@ const getIPv6 = (ip: string): Address6 | null => {
   }
 };
 
-const getRangev4 = (ip1: string, ip2: string) => {
-  const ips = [];
+const getMaxRange = (): number => {
+  if (!process.env.MAX_RANGE) {
+    return DEFAULT_MAX_RANGE;
+  }
 
-  let firstAddressLong = toLong(ip1);
-  const lastAddressLong = toLong(ip2);
+  const maxRange = parseInt(process.env.MAX_RANGE, 10);
+  if (isNaN(maxRange)) {
+    throw new Error('MAX_RANGE must be an integer');
+  }
 
-  const totalIPs = lastAddressLong - firstAddressLong;
+  return maxRange;
+};
+
+// Works out the size of the range with BigInt arithmetic and rejects it before
+// anything is allocated, so that IPv4 and IPv6 ranges share the same limit.
+const getRange = (
+  first: Address,
+  last: Address,
+  fromBigInt: (value: bigint) => Address,
+  maxRange: number,
+): string[] => {
+  const start = first.bigInt();
+  const end = last.bigInt();
+
+  if (end < start) {
+    return [];
+  }
+
+  const total = end - start + BigInt(1);
 
   // Prevent DoS
-  if (totalIPs > maxRange) {
-    throw new Error(`Too many IPs in range. Total number: ${totalIPs}. Max count is ${maxRange}, to increase, set the limit with the MAX_RANGE environment variable`)
+  if (total > BigInt(maxRange)) {
+    throw new Error(`Too many IPs in range. Total number: ${total}. Max count is ${maxRange}, to increase, set the limit with the MAX_RANGE environment variable`);
   }
 
-  for (firstAddressLong; firstAddressLong <= lastAddressLong; firstAddressLong++)
-    ips.push(fromLong(firstAddressLong));
-
-  return ips;
-};
-
-const getRangev6 = (ip1: string, ip2: string) => {
-  const ips = [];
-
-  const firstAddress = new Address6(ip1);
-  const lastAddress = new Address6(ip2);
-
-  for (let i = firstAddress.bigInteger(); i <= lastAddress.bigInteger(); i++) {
-    ips.push(Address6.fromBigInteger(i).correctForm());
+  const ips: string[] = [];
+  for (let current = start; current <= end; current += BigInt(1)) {
+    ips.push(fromBigInt(current).correctForm());
   }
 
   return ips;
 };
 
-const isCIDR = (ipCIDR: Address4 | Address6): boolean => Boolean(ipCIDR.parsedSubnet);
+const getRangev4 = (first: Address4, last: Address4, maxRange: number) =>
+  getRange(first, last, Address4.fromBigInt, maxRange);
+
+const getRangev6 = (first: Address6, last: Address6, maxRange: number) =>
+  getRange(first, last, Address6.fromBigInt, maxRange);
+
+const isSingleAddress = (ip: Address | null): boolean => Boolean(ip) && !ip!.parsedSubnet;
+
+const isCIDR = (ip: Address | null): boolean => Boolean(ip && ip.parsedSubnet);
 
 const isRange = (ipRange: string): boolean => ipRange.indexOf('-') !== -1;
 
 const getIPRange = (ip1: string, ip2?: string): string[] => {
-  if (process.env.MAX_RANGE && isNaN(parseInt(process.env.MAX_RANGE, 10))) {
-    throw new Error('MAX_RANGE must be an integer');
-  }
-  maxRange = parseInt(process.env.MAX_RANGE || '10000', 10);
+  const maxRange = getMaxRange();
 
   const ip1v4 = getIPv4(ip1);
   const ip1v6 = getIPv6(ip1);
@@ -72,14 +87,14 @@ const getIPRange = (ip1: string, ip2?: string): string[] => {
   if (ip2) {
     // IPv4
     const ip2v4 = getIPv4(ip2);
-    if (ip1v4.valid && ip2v4.valid && !ip1v4.parsedSubnet && !ip2v4.parsedSubnet) {
-      return getRangev4(ip1v4.correctForm(), ip2v4.correctForm());
+    if (isSingleAddress(ip1v4) && isSingleAddress(ip2v4)) {
+      return getRangev4(ip1v4!, ip2v4!, maxRange);
     }
 
     // IPv6
     const ip2v6 = getIPv6(ip2);
-    if (ip1v6.valid && ip2v6.valid && !ip1v6.parsedSubnet && !ip2v6.parsedSubnet) {
-      return getRangev6(ip1v6.correctForm(), ip2v6.correctForm());
+    if (isSingleAddress(ip1v6) && isSingleAddress(ip2v6)) {
+      return getRangev6(ip1v6!, ip2v6!, maxRange);
     }
 
     // IPs do not match version, or are invalid
@@ -90,11 +105,11 @@ const getIPRange = (ip1: string, ip2?: string): string[] => {
   // CIDR
   //
   if (isCIDR(ip1v4)) {
-    return getRangev4(ip1v4.startAddress().correctForm(), ip1v4.endAddress().correctForm());
+    return getRangev4(ip1v4!.startAddress(), ip1v4!.endAddress(), maxRange);
   }
 
   if (isCIDR(ip1v6)) {
-    return getRangev6(ip1v6.startAddress().correctForm(), ip1v6.endAddress().correctForm());
+    return getRangev6(ip1v6!.startAddress(), ip1v6!.endAddress(), maxRange);
   }
 
   //
