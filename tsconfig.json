@@ -1,11 +1,13 @@
 {
-    "compilerOptions": {
-      "target": "es2020",
-      "module": "commonjs",
-      "declaration": true,
-      "outDir": "./lib",
-      "strict": true
-    },
-    "include": ["index.ts"],
-    "exclude": ["node_modules", "index.test.ts"]
-  }
+  "compilerOptions": {
+    "target": "es2019",
+    "lib": ["es2020"],
+    "types": ["node", "jest"],
+    "module": "commonjs",
+    "declaration": true,
+    "outDir": "./lib",
+    "strict": true
+  },
+  "include": ["index.ts"],
+  "exclude": ["node_modules", "index.test.ts"]
+}

@@ -2,126 +2,190 @@ import { Address4, Address6 } from 'ip-address';
 
 const DEFAULT_MAX_RANGE = 10000;
 
-type Address = Address4 | Address6;
+export interface IPRangeOptions {
+  /**
+   * The largest number of IP addresses getIPRange will return. Takes
+   * precedence over the MAX_RANGE environment variable. Defaults to 10000.
+   */
+  maxRange?: number;
+}
 
-const getIPv4 = (ip: string): Address4 | null => {
+type ParsedAddress = { version: 4; address: Address4 } | { version: 6; address: Address6 };
+
+interface ParsedRange {
+  version: 4 | 6;
+  start: bigint;
+  end: bigint;
+}
+
+// Quote user input in error messages, cut short so that a long input cannot
+// produce a long message.
+const show = (input: string): string =>
+  JSON.stringify(input.length > 64 ? `${input.slice(0, 64)}...` : input);
+
+const parseAddress = (input: string): ParsedAddress => {
   try {
-    return new Address4(ip);
-  } catch (err) {
-    return null;
+    return { version: 4, address: new Address4(input) };
+  } catch {
+    // Not IPv4: try IPv6
   }
-};
 
-const getIPv6 = (ip: string): Address6 | null => {
   try {
-    return new Address6(ip);
-  } catch (err) {
-    return null;
+    return { version: 6, address: new Address6(input) };
+  } catch {
+    throw new Error(`${show(input)} is not a valid IPv4 or IPv6 address or CIDR range`);
   }
 };
 
-const getMaxRange = (): number => {
-  if (!process.env.MAX_RANGE) {
-    return DEFAULT_MAX_RANGE;
-  }
+const hasPrefix = (parsed: ParsedAddress): boolean => Boolean(parsed.address.parsedSubnet);
 
-  const maxRange = parseInt(process.env.MAX_RANGE, 10);
-  if (isNaN(maxRange)) {
-    throw new Error('MAX_RANGE must be an integer');
+const rejectPrefix = (input: string, parsed: ParsedAddress): void => {
+  if (hasPrefix(parsed)) {
+    throw new Error(
+      `${show(input)} includes a prefix length. A range given as two IP addresses cannot use CIDR notation`,
+    );
   }
-
-  return maxRange;
 };
 
-// Works out the size of the range with BigInt arithmetic and rejects it before
-// anything is allocated, so that IPv4 and IPv6 ranges share the same limit.
-const getRange = (
-  first: Address,
-  last: Address,
-  fromBigInt: (value: bigint) => Address,
-  maxRange: number,
-): string[] => {
-  const start = first.bigInt();
-  const end = last.bigInt();
+const parsePair = (firstInput: string, lastInput: string): ParsedRange => {
+  const first = parseAddress(firstInput);
+  const last = parseAddress(lastInput);
 
+  rejectPrefix(firstInput, first);
+  rejectPrefix(lastInput, last);
+
+  if (first.version !== last.version) {
+    throw new Error(`${show(firstInput)} and ${show(lastInput)} are different IP versions`);
+  }
+
+  const start = first.address.bigInt();
+  const end = last.address.bigInt();
+
+  // Kept as an empty range rather than an error, so that callers relying on
+  // the 4.0 behaviour (an empty array) are not broken.
   if (end < start) {
-    return [];
+    console.error(
+      `get-ip-range: the first IP address ${show(firstInput)} comes after the last ${show(lastInput)}, so the range is empty`,
+    );
   }
 
-  const total = end - start + BigInt(1);
-
-  // Prevent DoS
-  if (total > BigInt(maxRange)) {
-    throw new Error(`Too many IPs in range. Total number: ${total}. Max count is ${maxRange}, to increase, set the limit with the MAX_RANGE environment variable`);
-  }
-
-  const ips: string[] = [];
-  for (let current = start; current <= end; current += BigInt(1)) {
-    ips.push(fromBigInt(current).correctForm());
-  }
-
-  return ips;
+  return { version: first.version, start, end };
 };
 
-const getRangev4 = (first: Address4, last: Address4, maxRange: number) =>
-  getRange(first, last, Address4.fromBigInt, maxRange);
-
-const getRangev6 = (first: Address6, last: Address6, maxRange: number) =>
-  getRange(first, last, Address6.fromBigInt, maxRange);
-
-const isSingleAddress = (ip: Address | null): boolean => Boolean(ip) && !ip!.parsedSubnet;
-
-const isCIDR = (ip: Address | null): boolean => Boolean(ip && ip.parsedSubnet);
-
-const isRange = (ipRange: string): boolean => ipRange.indexOf('-') !== -1;
-
-const getIPRange = (ip1: string, ip2?: string): string[] => {
-  const maxRange = getMaxRange();
-
-  const ip1v4 = getIPv4(ip1);
-  const ip1v6 = getIPv6(ip1);
+const parseRange = (ip1: string, ip2?: string): ParsedRange => {
+  const input = ip1.trim();
 
   //
   // Two IPs
   //
   if (ip2) {
-    // IPv4
-    const ip2v4 = getIPv4(ip2);
-    if (isSingleAddress(ip1v4) && isSingleAddress(ip2v4)) {
-      return getRangev4(ip1v4!, ip2v4!, maxRange);
-    }
-
-    // IPv6
-    const ip2v6 = getIPv6(ip2);
-    if (isSingleAddress(ip1v6) && isSingleAddress(ip2v6)) {
-      return getRangev6(ip1v6!, ip2v6!, maxRange);
-    }
-
-    // IPs do not match version, or are invalid
-    throw new Error('Cannot get range of two IPs if they are not both valid and the same version');
-  }
-
-  //
-  // CIDR
-  //
-  if (isCIDR(ip1v4)) {
-    return getRangev4(ip1v4!.startAddress(), ip1v4!.endAddress(), maxRange);
-  }
-
-  if (isCIDR(ip1v6)) {
-    return getRangev6(ip1v6!.startAddress(), ip1v6!.endAddress(), maxRange);
+    return parsePair(input, ip2.trim());
   }
 
   //
   // Hyphenated Range
   //
-  if (isRange(ip1)) {
-    const [firstAddress, lastAddress] = ip1.split('-');
-    return getIPRange(firstAddress, lastAddress);
+  if (input.indexOf('-') !== -1) {
+    const parts = input.split('-');
+    if (parts.length !== 2) {
+      throw new Error(
+        `${show(input)} is not a valid range. A hyphenated range must contain exactly two IP addresses`,
+      );
+    }
+    return parsePair(parts[0].trim(), parts[1].trim());
   }
 
-  // Did not match any of the above
-  throw new Error('IP supplied is not valid');
+  //
+  // CIDR
+  //
+  const parsed = parseAddress(input);
+  if (!hasPrefix(parsed)) {
+    throw new Error(
+      `${show(input)} is a single IP address. Supply a CIDR range, a hyphenated range or two IP addresses`,
+    );
+  }
+
+  return {
+    version: parsed.version,
+    start: parsed.address.startAddress().bigInt(),
+    end: parsed.address.endAddress().bigInt(),
+  };
 };
 
-export { getIPRange };
+const isPositiveInteger = (value: number): boolean => Number.isSafeInteger(value) && value > 0;
+
+const getMaxRange = (options: IPRangeOptions): number => {
+  if (options.maxRange !== undefined) {
+    if (!isPositiveInteger(options.maxRange)) {
+      throw new Error('maxRange must be a positive integer');
+    }
+    return options.maxRange;
+  }
+
+  const env = (process.env.MAX_RANGE || '').trim();
+  if (!env) {
+    return DEFAULT_MAX_RANGE;
+  }
+
+  if (!/^\d+$/.test(env) || !isPositiveInteger(Number(env))) {
+    throw new Error('MAX_RANGE must be a positive integer');
+  }
+
+  return Number(env);
+};
+
+// The number of addresses in a range, or 0 when the first comes after the last.
+const rangeSize = ({ start, end }: ParsedRange): bigint =>
+  end < start ? BigInt(0) : end - start + BigInt(1);
+
+const formatAddress = (version: 4 | 6, value: bigint): string =>
+  version === 4
+    ? Address4.fromBigInt(value).correctForm()
+    : Address6.fromBigInt(value).correctForm();
+
+/**
+ * Returns how many IP addresses are in a range, without generating them.
+ * Accepts the same input as getIPRange, and throws if the input is not valid.
+ */
+function countIPs(range: string): bigint;
+function countIPs(ip1: string, ip2: string): bigint;
+function countIPs(ip1: string, ip2?: string): bigint {
+  return rangeSize(parseRange(ip1, ip2));
+}
+
+/**
+ * Returns every IP address in a range given in CIDR notation, as a hyphenated
+ * range, or as two IP addresses. Throws if the input is not valid or the range
+ * holds more addresses than the limit.
+ */
+function getIPRange(range: string, options?: IPRangeOptions): string[];
+function getIPRange(ip1: string, ip2?: string, options?: IPRangeOptions): string[];
+function getIPRange(
+  ip1: string,
+  ip2OrOptions?: string | IPRangeOptions,
+  maybeOptions?: IPRangeOptions,
+): string[] {
+  const ip2 = typeof ip2OrOptions === 'string' ? ip2OrOptions : undefined;
+  const options = (typeof ip2OrOptions === 'object' && ip2OrOptions) || maybeOptions || {};
+
+  const maxRange = getMaxRange(options);
+  const range = parseRange(ip1, ip2);
+  const { version, start, end } = range;
+  const total = rangeSize(range);
+
+  // Check the size before generating anything, to prevent DoS
+  if (total > BigInt(maxRange)) {
+    throw new Error(
+      `Too many IPs in range. Total number: ${total}. Max count is ${maxRange}, to increase, set the maxRange option or the MAX_RANGE environment variable`,
+    );
+  }
+
+  const ips: string[] = [];
+  for (let current = start; current <= end; current += BigInt(1)) {
+    ips.push(formatAddress(version, current));
+  }
+
+  return ips;
+}
+
+export { countIPs, getIPRange };

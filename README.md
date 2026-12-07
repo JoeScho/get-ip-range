@@ -1,7 +1,4 @@
 # get-ip-range
-<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-6-orange.svg?style=flat-square)](#contributors-)
-<!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 Simple utility to convert either CIDR notation, a hyphenated IP range, or two IP addresses to an array of the range of IP addresses.
 
@@ -9,7 +6,7 @@ Simple utility to convert either CIDR notation, a hyphenated IP range, or two IP
 
 <a href="https://nodei.co/npm/get-ip-range/"><img src="https://nodei.co/npm/get-ip-range.png?downloads=true"></a>
 
-![Build Status](https://travis-ci.org/JoeScho/get-ip-range.svg?branch=main)[![ISC License](https://img.shields.io/badge/license-ISC-blue.svg?style=flat-square)](https://github.com/JoeScho/getIPRange/blob/main/LICENSE)
+[![CI](https://github.com/JoeScho/get-ip-range/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JoeScho/get-ip-range/actions/workflows/ci.yml)[![ISC License](https://img.shields.io/badge/license-ISC-blue.svg?style=flat-square)](https://github.com/JoeScho/getIPRange/blob/main/LICENSE)
 
 ----
 
@@ -18,6 +15,8 @@ Simple utility to convert either CIDR notation, a hyphenated IP range, or two IP
 ```sh
 $ npm i get-ip-range
 ```
+
+Requires Node.js 12 or later.
 
 ----
 
@@ -69,39 +68,50 @@ const twoIPv6 = getIPRange('::ffff:102:304', '::ffff:102:307');
 ]
 ```
 
+Spaces around the input are ignored, so `'192.168.1.128 - 192.168.1.135'` also works.
+
+### Limiting the range size
+
+`getIPRange` throws if a range holds more than 10000 addresses. To change the limit for one call, pass the `maxRange` option:
+
+```ts
+getIPRange('10.0.0.0/18', { maxRange: 16384 });
+getIPRange('10.0.0.1', '10.0.63.255', { maxRange: 16384 });
+```
+
+To change it for the whole process, set the `MAX_RANGE` environment variable. The `maxRange` option takes precedence over `MAX_RANGE`. Both must be positive integers.
+
+### Counting a range
+
+`countIPs` returns the number of addresses in a range as a `bigint`, without generating them. It accepts the same input as `getIPRange` and has no size limit.
+
+```ts
+import { countIPs } from 'get-ip-range';
+
+countIPs('192.168.1.134/29'); // 8n
+countIPs('2001:db8::/64'); // 18446744073709551616n
+```
+
 ----
 
 **Errors**
 
-* If the supplied IP address(es) are invalid, the request will **throw an [error](https://nodejs.org/api/errors.html#errors_class_error)**. Please handle errors appropriately.
-* If the range contains more IPs than the maximum (10000 by default, or the value of the `MAX_RANGE` environment variable), it will throw an error. The limit applies to IPv4 and IPv6. The size is checked before any addresses are generated.
+`getIPRange` and `countIPs` **throw an [error](https://nodejs.org/api/errors.html#errors_class_error)** when the input can't be used. The message says which part of the input is wrong. They throw when:
+
+* an IP address is not valid
+* a single IP address is given without a prefix length, such as `'10.0.0.1'` (use `'10.0.0.1/32'`)
+* one of two IP addresses includes a prefix length
+* two IP addresses are different versions
+* a hyphenated range doesn't contain exactly two IP addresses
+* the range holds more addresses than the limit (`getIPRange` only). The limit applies to IPv4 and IPv6, and the size is checked before any addresses are generated
+
+If the first IP address comes after the last, the range is empty: `getIPRange` returns `[]`, `countIPs` returns `0n`, and both log an error with `console.error`.
 
 ----
 
 ## Security
 
-The range is held in memory as an array of strings, so `MAX_RANGE` sets how much memory one call can use. Keep it as low as your use allows when the input comes from users.
+The range is held in memory as an array of strings, so the limit sets how much memory one call can use. When the input comes from users, keep the limit as low as your use allows, or call `countIPs` first to check the size.
 
 To report a vulnerability, use [GitHub private vulnerability reporting](https://github.com/JoeScho/get-ip-range/security/advisories/new) rather than a public issue.
 
-----
-
-## Contributors
-<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-<table>
-  <tr>
-    <td align="center"><a href="https://github.com/JoeScho"><img src="https://avatars.githubusercontent.com/u/12475501?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Joe Schofield</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/commits?author=JoeScho" title="Code">💻</a></td>
-    <td align="center"><a href="https://github.com/Miosame"><img src="https://avatars.githubusercontent.com/u/8201077?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Miosame</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/commits?author=Miosame" title="Code">💻</a></td>
-    <td align="center"><a href="https://github.com/JGAntunes"><img src="https://avatars.githubusercontent.com/u/5799039?v=4?s=100" width="100px;" alt=""/><br /><sub><b>João Antunes</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/commits?author=JGAntunes" title="Code">💻</a></td>
-    <td align="center"><a href="https://github.com/ch-t"><img src="https://avatars.githubusercontent.com/u/26768691?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Chingiz Toimbetov</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/commits?author=ch-t" title="Code">💻</a></td>
-    <td align="center"><a href="https://github.com/yaniv-checkmarx"><img src="https://avatars.githubusercontent.com/u/59412524?v=4?s=100" width="100px;" alt=""/><br /><sub><b>yaniv-checkmarx</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/issues?q=author%3Ayaniv-checkmarx" title="Bug reports">🐛</a></td>
-    <td align="center"><a href="https://github.com/stasizon"><img src="https://avatars.githubusercontent.com/u/7525031?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Stanislav Sizonenko</b></sub></a><br /><a href="https://github.com/JoeScho/get-ip-range/issues?q=author%3Astasizon" title="Bug reports">🐛</a></td>
-  </tr>
-</table>
-
-<!-- markdownlint-restore -->
-<!-- prettier-ignore-end -->
-
-<!-- ALL-CONTRIBUTORS-LIST:END -->
